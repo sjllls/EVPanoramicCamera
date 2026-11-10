@@ -156,11 +156,19 @@ class SettingsSheet : DialogFragment() {
         val swAuto = v.findViewById<Switch>(R.id.swAutoStart)
         swAuto.isChecked = Prefs.autoStart(ctx)
 
-        // 后台录制保活悬浮窗：默认开启；未授权"显示在其他应用上层"时给出引导入口
+        // 后台录制保活：悬浮窗需权限，车机通常没有设置入口；
+        // 无权限时自动降级为副屏 Presentation（参照高德飞屏，无需权限）。
+        // 仅当悬浮窗权限和副屏都不可用时才提示手动授权。
         val swKeepAlive = v.findViewById<Switch>(R.id.swKeepAlive)
         swKeepAlive.isChecked = Prefs.keepAliveOverlay(ctx)
+
+        // 保活调试：开启后副屏透明点变红色呼吸闪烁点，肉眼验证保活窗口是否上屏
+        val swDebugBlink = v.findViewById<Switch>(R.id.swDebugBlink)
+        swDebugBlink.isChecked = Prefs.debugBlink(ctx)
         val btnOverlayPerm = v.findViewById<Button>(R.id.btnOverlayPerm)
-        if (!com.mg4.camera.service.KeepAliveOverlay.granted(ctx)) {
+        if (!com.mg4.camera.service.KeepAliveOverlay.granted(ctx) &&
+            !com.mg4.camera.service.KeepAliveOverlay.hasSecondaryDisplay(ctx)
+        ) {
             btnOverlayPerm.visibility = Button.VISIBLE
             btnOverlayPerm.setOnClickListener {
                 try {
@@ -187,7 +195,8 @@ class SettingsSheet : DialogFragment() {
             val okCameras = Prefs.setSelectedCameras(ctx, toSave)
             val okRes = Prefs.setResolution(ctx, if (rb480.isChecked) Prefs.RES_480 else Prefs.RES_720)
             val okAuto = Prefs.setAutoStart(ctx, swAuto.isChecked) &&
-                    Prefs.setKeepAliveOverlay(ctx, swKeepAlive.isChecked)
+                    Prefs.setKeepAliveOverlay(ctx, swKeepAlive.isChecked) &&
+                    Prefs.setDebugBlink(ctx, swDebugBlink.isChecked)
 
             // 画面缩放：直接取滑块值（0.5~3.0，步进 0.1）
             val okZoom = Prefs.setZoomSingle(ctx, progressToZoom(sbSingle.progress)) &&

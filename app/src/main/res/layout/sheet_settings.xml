@@ -294,8 +294,16 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="后台录制保活（1 像素透明悬浮窗，防杀）"
+        android:text="后台录制保活（悬浮窗/副屏透明窗口，防杀）"
         android:textColor="@color/text_primary" />
+
+    <Switch
+        android:id="@+id/swDebugBlink"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="保活调试（副屏透明点变红色呼吸闪烁点，验证生效）"
+        android:textColor="@color/text_secondary" />
 
     <Button
         android:id="@+id/btnOverlayPerm"

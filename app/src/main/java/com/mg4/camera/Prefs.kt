@@ -9,6 +9,7 @@ object Prefs {
     private const val KEY_RES = "resolution"
     private const val KEY_AUTO = "auto_start"
     private const val KEY_KEEP_ALIVE = "keep_alive_overlay"
+    private const val KEY_DEBUG_BLINK = "debug_blink"
     private const val KEY_STORAGE = "storage_path"
     private const val KEY_ZOOM_SINGLE = "zoom_single"
     private const val KEY_ZOOM_FULLSCREEN = "zoom_fullscreen"
@@ -59,6 +60,16 @@ object Prefs {
 
     fun setKeepAliveOverlay(ctx: Context, value: Boolean): Boolean =
         sp(ctx).edit().putBoolean(KEY_KEEP_ALIVE, value).commit()
+
+    /**
+     * 保活调试模式：开启后，保活窗口（悬浮窗/副屏）中的透明像素
+     * 变为 48px 红色呼吸闪烁点，肉眼可判断保活窗口是否真的上屏。
+     * 仅用于实机调试，日常使用请关闭。
+     */
+    fun debugBlink(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_DEBUG_BLINK, false)
+
+    fun setDebugBlink(ctx: Context, value: Boolean): Boolean =
+        sp(ctx).edit().putBoolean(KEY_DEBUG_BLINK, value).commit()
 
     /** 录像存储根目录（直连路径，如 /storage/1F13-3D4D） */
     fun storagePath(ctx: Context): String? = sp(ctx).getString(KEY_STORAGE, null)

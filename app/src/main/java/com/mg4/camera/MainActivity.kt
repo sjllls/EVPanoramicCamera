@@ -200,7 +200,8 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         resumed = false
         clockHandler.removeCallbacks(clockTick)
         if (manager.isRecording) {
-            // 录制中切后台：叠加 1 像素透明悬浮窗把进程提升到"可见"级，防止被杀
+            // 录制中切后台：1 像素透明窗口（悬浮窗或副屏 Presentation）把进程
+            // 提升到"可见"级，防止被杀；副屏方式参照高德飞屏，无需权限
             if (Prefs.keepAliveOverlay(this)) {
                 com.mg4.camera.service.KeepAliveOverlay.show(this)
             }
