@@ -125,6 +125,10 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
             startActivity(Intent(this, com.mg4.camera.playback.PlaybackActivity::class.java))
         }
 
+        findViewById<ImageButton>(R.id.btnPermissions).setOnClickListener {
+            startActivity(Intent(this, com.mg4.camera.permissions.PermissionsActivity::class.java))
+        }
+
         btnRecord.setOnClickListener {
             if (!manager.isRecording) startRecording() else stopRecording()
         }
@@ -145,7 +149,71 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         refreshCapacity()
 
         initFullscreenOverlay()
+
+        // 启动引导：自动开启网络 ADB → AppOps/权限自授权；完成后再放行自动录制
+        com.mg4.camera.service.AdbBootstrap.addCallback(bootstrapCallback)
+        com.mg4.camera.service.AdbBootstrap.initialize(this)
+
+        // 导航栏相机图标：权限到位后常驻显示（App 存活即显示），不再随前后台切换隐藏
+        com.mg4.camera.service.FloatingCameraIcon.refresh(this)
+
         requestPermissions()
+
+        // 档位监听：非 P 档自动开录 / P 档自动停录 / 前摄进程切换
+        com.mg4.camera.service.VehicleSignal.addListener(gearListener)
+        com.mg4.camera.service.VehicleSignal.start(this)
+    }
+
+    /** ADB/权限准备完成后：补做前摄切换与挂起的自动录制 */
+    private val bootstrapCallback = object : com.mg4.camera.service.AdbBootstrap.Callback {
+        override fun onReady(adbReady: Boolean) {
+            com.mg4.camera.service.FactoryDvr.resync(Prefs.frontCam(this@MainActivity))
+            // 自授权完成后悬浮窗权限才真正生效，此时显示导航栏图标
+            com.mg4.camera.service.FloatingCameraIcon.refresh(this@MainActivity)
+            flushPendingAutoStart()
+        }
+    }
+
+    /**
+     * 档位变化回调：三个独立开关各司其职。
+     * - 非 P 档自动开始录制（R / N / D 等所有已识别档位）
+     * - P 档自动停止录制（与上一项独立）
+     * - 启用前摄：行驶档 force-stop 原厂 DVR 进程，P 档重新拉起
+     */
+    private val gearListener = object : com.mg4.camera.service.VehicleSignal.GearListener {
+        override fun onGear(gear: com.mg4.camera.service.VehicleSignal.Gear) {
+            val startOnNonP = Prefs.gearAutoStart(this@MainActivity)
+            val stopOnP = Prefs.gearAutoStopOnP(this@MainActivity)
+            val frontCam = Prefs.frontCam(this@MainActivity)
+            if (!startOnNonP && !stopOnP && !frontCam) return
+
+            val isP = gear == com.mg4.camera.service.VehicleSignal.Gear.P
+            val known = gear != com.mg4.camera.service.VehicleSignal.Gear.UNKNOWN
+            // 前摄归属切换只在档位状态改变时执行，避免每秒重复操作
+            com.mg4.camera.service.FactoryDvr.onGear(!isP && known, frontCam)
+
+            if (isP) {
+                // 回到 P 档：撤销挂起 AND 已排队的开录任务，否则 3 秒后仍会误开录
+                pendingAutoForce = null
+                lifecycleHandler.removeCallbacks(autoStartTask)
+                gearForceStart = false
+                if (stopOnP && manager.isRecording) stopRecording()
+                return
+            }
+            if (!known || !startOnNonP) return
+            if (manager.isRecording) {
+                // 暂停中切入行驶档：自动恢复，不重复开一路新录制
+                if (manager.isPaused) {
+                    manager.resumeAll()
+                    tvStatus.setText(R.string.recording)
+                    updateButtons()
+                }
+                return
+            }
+            if (selectedIds.isEmpty() || !storage.hasStorage()) return
+            // 非 P 档：绕过"启动自动录制"开关，但仍等待 ADB 权限写入完成
+            maybeAutoStart(force = true)
+        }
     }
 
     // -------------------------------------------------- 标题旁实时时间
@@ -183,7 +251,8 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         super.onResume()
         resumed = true
         clockTick.run()
-        // 回到前台：移除保活悬浮窗；取消后台释放；若摄像头已被释放则重新获取信号
+        // 回到前台：移除透明保活窗口（导航栏图标常驻，不隐藏）；取消后台释放；
+        // 若摄像头已被释放则重新获取信号
         com.mg4.camera.service.KeepAliveOverlay.hide(this)
         lifecycleHandler.removeCallbacks(bgReleaseTask)
         if (camsReleased) {
@@ -199,12 +268,11 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     override fun onPause() {
         resumed = false
         clockHandler.removeCallbacks(clockTick)
+        // 导航栏相机图标常驻（App 存活即显示），切后台不再额外处理
         if (manager.isRecording) {
             // 录制中切后台：1 像素透明窗口（悬浮窗或副屏 Presentation）把进程
-            // 提升到"可见"级，防止被杀；副屏方式参照高德飞屏，无需权限
-            if (Prefs.keepAliveOverlay(this)) {
-                com.mg4.camera.service.KeepAliveOverlay.show(this)
-            }
+            // 提升到"可见"级，防止被杀。此为默认保活能力，不再提供开关
+            com.mg4.camera.service.KeepAliveOverlay.show(this)
         } else if (!isFinishing) {
             // 未录制时切入后台：延迟 3 秒释放全部摄像头，
             // 避免车机平台主动停 cam 后 App 收不到信号而误报错误
@@ -366,9 +434,14 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         recDots.clear()
         labels.clear()
 
-        val ids = selectedIds
+        // 四宫格顺序：CAM 1、2、3、0 —— CAM 0 固定最后一个格子（右下角）。
+        // 其余路按数字升序；非数字 id 排末尾。
+        val ids = selectedIds.sortedWith(
+            compareBy<String> { (it.toIntOrNull() ?: Int.MAX_VALUE) == 0 }
+                .thenBy { it.toIntOrNull() ?: Int.MAX_VALUE }
+        )
         if (ids.isEmpty()) {
-            Toast.makeText(this, "请在右上角设置中选择摄像头", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "请在右下角设置中选择摄像头", Toast.LENGTH_SHORT).show()
             updateButtons()
             return
         }
@@ -532,7 +605,17 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         var bestW = 0
         var bestH = 0
         var bestArea = -1f
-        for (cols in 1..n) {
+        // 四路强制 2×2 宫格：保证 CAM 0（排序后的最后一格）固定在右下角
+        if (n == 4) {
+            val maxW = (w - margin * 4).toFloat() / 2
+            val maxH = (h - margin * 4).toFloat() / 2
+            if (maxW > 0f && maxH > 0f) {
+                val ih = minOf(maxH, maxW * 9f / 16f)
+                bestCols = 2
+                bestH = ih.toInt()
+                bestW = (ih * 16f / 9f).toInt()
+            }
+        } else for (cols in 1..n) {
             val rows = ceil(n.toDouble() / cols).toInt()
             // 只考虑"无空洞"排布（整除或单行），避免出现
             // "最后一行只有 1 格、右侧大面积空白"的难看布局（如 3 路 2x2）
@@ -801,6 +884,9 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         storage.cleanupIncomplete()
         manager.startAll(selectedIds)
         RecordingService.start(this, true)
+        // 副屏保活 Activity：进程持有副屏 top task，规避厂商 FwManager 的
+        // inactive-kill（前台服务/Presentation 均无效，必须持有屏幕任务）。默认开启
+        com.mg4.camera.service.ClusterKeepAliveActivity.start(this)
         tvStatus.setText(R.string.recording)
         updateButtons()
     }
@@ -827,6 +913,7 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
 
     private fun stopRecording() {
         manager.stopAll()
+        com.mg4.camera.service.ClusterKeepAliveActivity.stop()
         com.mg4.camera.service.KeepAliveOverlay.hide(this)
         RecordingService.start(this, false)
         tvStatus.text = ""
@@ -852,10 +939,38 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         }
     }
 
+    /** 档位触发录制：绕过"启动自动录制"开关的强制标志 */
+    private var gearForceStart = false
+
+    /**
+     * 因 ADB/权限尚未写入完成而挂起的自动录制。
+     * null=无挂起；true=强制开录（档位触发/进程恢复）；false=常规启动自动录制。
+     */
+    private var pendingAutoForce: Boolean? = null
+
     private fun maybeAutoStart(force: Boolean = false) {
         if (!force && !Prefs.autoStart(this)) return
         if (manager.isRecording) return
         if (selectedIds.isEmpty() || !storage.hasStorage()) return
+        // 权限（悬浮窗/后台/存储）写入完毕前不开始录像，
+        // 否则被杀恢复、档位切换等场景可能在保护未生效时就开始录
+        if (!com.mg4.camera.service.AdbBootstrap.ready) {
+            if (force || pendingAutoForce == null) pendingAutoForce = force
+            android.util.Log.i("MG4Auto", "auto start pending: waiting for adb/appops bootstrap")
+            return
+        }
+        if (force) gearForceStart = true
+        scheduleAutoStart()
+    }
+
+    /** bootstrap 完成后补执行挂起的自动录制 */
+    private fun flushPendingAutoStart() {
+        val force = pendingAutoForce ?: return
+        pendingAutoForce = null
+        maybeAutoStart(force = force)
+    }
+
+    private fun scheduleAutoStart() {
         // 延时自动开录：等待多路摄像头就绪、避开启动期硬件负载高峰
         lifecycleHandler.removeCallbacks(autoStartTask)
         lifecycleHandler.postDelayed(autoStartTask, AUTO_START_DELAY_MS)
@@ -867,7 +982,9 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     }
 
     private val autoStartTask = Runnable {
-        if (Prefs.autoStart(this) && !manager.isRecording &&
+        val allowed = gearForceStart || Prefs.autoStart(this)
+        gearForceStart = false
+        if (allowed && !manager.isRecording &&
             selectedIds.isNotEmpty() && storage.hasStorage()
         ) {
             startRecording()
@@ -878,6 +995,8 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         val recording = manager.isRecording
         btnRecord.setImageResource(if (recording) R.drawable.ic_stop else R.drawable.ic_play_circle)
         btnPause.alpha = if (recording) 0.9f else 0.35f
+        // 导航栏相机图标：录制中镜头红点闪烁
+        com.mg4.camera.service.FloatingCameraIcon.setRecording(recording)
     }
 
     // ---------------- RecordingManager.Listener ----------------
@@ -911,6 +1030,7 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     // ---------------- SettingsCallback ----------------
 
     override fun onSettingsApplied() {
+        com.mg4.camera.service.FactoryDvr.resync(Prefs.frontCam(this))
         buildPreviews()
         maybeAutoStart()
     }
@@ -922,7 +1042,12 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     override fun onDestroy() {
         lifecycleHandler.removeCallbacks(bgReleaseTask)
         lifecycleHandler.removeCallbacks(autoStartTask)
+        pendingAutoForce = null
+        com.mg4.camera.service.AdbBootstrap.removeCallback(bootstrapCallback)
+        com.mg4.camera.service.VehicleSignal.removeListener(gearListener)
+        com.mg4.camera.service.VehicleSignal.stop()
         com.mg4.camera.service.KeepAliveOverlay.hide(this)
+        com.mg4.camera.service.FloatingCameraIcon.hide(this)
         manager.releaseAll()
         RecordingService.start(this, false)
         super.onDestroy()

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 导航栏悬浮相机图标：机身 + 镜头；镜头处另有独立红点视图用于录制状态 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <path
+        android:fillColor="#E8EAED"
+        android:pathData="M7,7h14a2,2 0,0 1,2 2v10a2,2 0,0 1,-2 2H7a2,2 0,0 1,-2 -2V9a2,2 0,0 1,2 -2z" />
+    <path
+        android:fillColor="#E8EAED"
+        android:pathData="M10.5,4.5h7v3h-7z" />
+    <path
+        android:fillColor="#37424F"
+        android:pathData="M14,18.2a4.2,4.2 0,1 1,0 -8.4a4.2,4.2 0,0 1,0 8.4zM14,11.6a2.6,2.6 0,1 0,0 5.2a2.6,2.6 0,0 0,0 -5.2z" />
+</vector>

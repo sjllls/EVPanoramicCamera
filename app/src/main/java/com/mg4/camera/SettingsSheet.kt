@@ -1,8 +1,14 @@
 package com.mg4.camera
 
+import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Dialog
+import android.content.DialogInterface
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.widget.Button
 import android.widget.CheckBox
@@ -30,9 +36,71 @@ interface SettingsCallback {
  */
 class SettingsSheet : DialogFragment() {
 
+    private val diagHandler = Handler(Looper.getMainLooper())
+    private var diagRunnable: Runnable? = null
+
+    companion object {
+        private const val REQ_IMPORT_KEY = 4231
+    }
+
+    override fun onDismiss(dialog: DialogInterface) {
+        diagRunnable?.let { diagHandler.removeCallbacks(it) }
+        diagRunnable = null
+        super.onDismiss(dialog)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_IMPORT_KEY || resultCode != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        val ctx = context ?: return
+        try {
+            val text = ctx.contentResolver.openInputStream(uri)?.use {
+                String(it.readBytes(), Charsets.UTF_8)
+            } ?: ""
+            if (com.mg4.camera.service.LocalAdb.importPrivateKey(ctx, text)) {
+                Toast.makeText(ctx, "密钥已导入，正在重新授权", Toast.LENGTH_SHORT).show()
+                com.mg4.camera.service.AdbBootstrap.retry(ctx)
+            } else {
+                Toast.makeText(ctx, "密钥无效：${com.mg4.camera.service.LocalAdb.lastError}", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(ctx, "读取密钥失败：${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val ctx = requireContext()
         val v = LayoutInflater.from(ctx).inflate(R.layout.sheet_settings, null)
+
+        // 分页切换：画面 / 录制 / 车机 / 系统，避免长列表拖动
+        val tabs = arrayOf(
+            v.findViewById<Button>(R.id.tabImage),
+            v.findViewById<Button>(R.id.tabRecord),
+            v.findViewById<Button>(R.id.tabVehicle),
+            v.findViewById<Button>(R.id.tabSystem)
+        )
+        val pages = arrayOf(
+            v.findViewById<android.view.View>(R.id.pageImage),
+            v.findViewById<android.view.View>(R.id.pageRecord),
+            v.findViewById<android.view.View>(R.id.pageVehicle),
+            v.findViewById<android.view.View>(R.id.pageSystem)
+        )
+        fun selectPage(index: Int) {
+            tabs.forEachIndexed { i, b ->
+                b.setBackgroundColor(
+                    if (i == index) 0xFFE53935.toInt() else 0xFF1A1F26.toInt()
+                )
+                b.setTextColor(
+                    if (i == index) 0xFFFFFFFF.toInt() else 0xFFB0BEC5.toInt()
+                )
+            }
+            pages.forEachIndexed { i, p -> p.visibility = if (i == index) android.view.View.VISIBLE else android.view.View.GONE }
+            v.findViewById<ScrollView>(R.id.pagesScroll).scrollTo(0, 0)
+        }
+        tabs.forEachIndexed { i, b -> b.setOnClickListener { selectPage(i) } }
+        selectPage(0)
+
         val list = v.findViewById<android.widget.LinearLayout>(R.id.cameraList)
 
         // 存储位置显示与更改入口
@@ -156,11 +224,21 @@ class SettingsSheet : DialogFragment() {
         val swAuto = v.findViewById<Switch>(R.id.swAutoStart)
         swAuto.isChecked = Prefs.autoStart(ctx)
 
-        // 后台录制保活：悬浮窗需权限，车机通常没有设置入口；
-        // 无权限时自动降级为副屏 Presentation（参照高德飞屏，无需权限）。
-        // 仅当悬浮窗权限和副屏都不可用时才提示手动授权。
-        val swKeepAlive = v.findViewById<Switch>(R.id.swKeepAlive)
-        swKeepAlive.isChecked = Prefs.keepAliveOverlay(ctx)
+        // 开机自启（BOOT_COMPLETED / 车机 QUICKBOOT_POWERON）
+        val swAutoBoot = v.findViewById<Switch>(R.id.swAutoBoot)
+        swAutoBoot.isChecked = Prefs.autoBoot(ctx)
+
+        // 桌面悬浮摄像头图标与后台保活已改为默认功能，不再提供开关
+
+        // 档位自动化：三个彼此独立的开关
+        val swGearStart = v.findViewById<Switch>(R.id.swGearStart)
+        swGearStart.isChecked = Prefs.gearAutoStart(ctx)
+        val swGearStopP = v.findViewById<Switch>(R.id.swGearStopP)
+        swGearStopP.isChecked = Prefs.gearAutoStopOnP(ctx)
+        val swFrontCam = v.findViewById<Switch>(R.id.swFrontCam)
+        swFrontCam.isChecked = Prefs.frontCam(ctx)
+
+        // 后台录制保活已改为默认功能（悬浮窗/副屏双策略自动降级）
 
         // 保活调试：开启后副屏透明点变红色呼吸闪烁点，肉眼验证保活窗口是否上屏
         val swDebugBlink = v.findViewById<Switch>(R.id.swDebugBlink)
@@ -184,6 +262,84 @@ class SettingsSheet : DialogFragment() {
             }
         }
 
+        // 诊断区：实时显示 ADB / AppOps / 档位状态，避免只能靠 *:E 日志盲猜
+        val tvDiag = v.findViewById<TextView>(R.id.tvDiag)
+        fun opState(name: String): String {
+          return try {
+            val mgr = ctx.getSystemService(AppOpsManager::class.java)
+            // 部分车机 ROM 的字符串 checkOpNoThrow 实现会抛 IllegalArgumentException，
+            // 改用隐藏 API stringToOp 取 int op code，再调用公开的整数重载。
+            val m = AppOpsManager::class.java.getDeclaredMethod("stringToOp", String::class.java)
+            m.isAccessible = true
+            val op = m.invoke(null, name) as Int
+            if (op < 0) return "N/A"
+            val check = AppOpsManager::class.java.getDeclaredMethod(
+                "checkOpNoThrow", Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType, String::class.java
+            )
+            check.isAccessible = true
+            val mode = check.invoke(
+                mgr, op, android.os.Process.myUid(), ctx.packageName
+            ) as Int
+            when (mode) {
+                AppOpsManager.MODE_ALLOWED -> "allow"
+                AppOpsManager.MODE_IGNORED -> "ignore"
+                AppOpsManager.MODE_DEFAULT -> "default"
+                else -> "denied"
+            }
+          } catch (e: Throwable) { "err:${e.javaClass.simpleName}" }
+        }
+        fun refreshDiag() {
+            val boot = com.mg4.camera.service.AdbBootstrap
+            val adb = com.mg4.camera.service.LocalAdb
+            val overlay = try {
+                android.provider.Settings.canDrawOverlays(ctx)
+            } catch (_: Exception) { false }
+            tvDiag.text = buildString {
+                append("引导：").append(boot.lastStatus).append('\n')
+                append("ADB：").append(if (boot.adbReady) "就绪" else "未就绪")
+                    .append("  握手 ").append(adb.handshakeCount).append(" 次\n")
+                append("授权等待：").append(if (adb.authorizationPending) "是（请在车机点“允许”）" else "否").append('\n')
+                if (adb.lastError.isNotEmpty()) append("错误：").append(adb.lastError.take(90)).append('\n')
+                append("悬浮窗权限：").append(if (overlay) "已授予" else "未授予").append('\n')
+                append("AppOps：ALERT=").append(opState("SYSTEM_ALERT_WINDOW"))
+                    .append("  RUN_BG=").append(opState("RUN_IN_BACKGROUND")).append('\n')
+                append("无障碍：").append(com.mg4.camera.service.AdbBootstrap.accessibilityState(ctx))
+                    .append("（服务").append(if (com.mg4.camera.service.Mg4AccessibilityService.connected)
+                        "已连接" else "未连接").append("）\n")
+                append("档位：").append(com.mg4.camera.service.VehicleSignal.lastRaw.take(90))
+            }
+        }
+        refreshDiag()
+        val tick = object : Runnable {
+            override fun run() {
+                if (!isAdded) return
+                refreshDiag()
+                diagHandler.postDelayed(this, 1500L)
+            }
+        }
+        diagRunnable = tick
+        diagHandler.postDelayed(tick, 1500L)
+
+        v.findViewById<Button>(R.id.btnRetryAuth).setOnClickListener {
+            com.mg4.camera.service.AdbBootstrap.retry(ctx)
+            Toast.makeText(ctx, "已重新开始授权流程", Toast.LENGTH_SHORT).show()
+            refreshDiag()
+        }
+        v.findViewById<Button>(R.id.btnImportKey).setOnClickListener {
+            try {
+                startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    },
+                    REQ_IMPORT_KEY
+                )
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "无法打开文件选择器：${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+
         v.findViewById<Button>(R.id.btnApply).setOnClickListener {
             // 相机勾选为空（或未检测到摄像头）时保留原选择，其余设置照常保存
             val chosen = boxes.filter { it.value.isChecked }.keys
@@ -195,8 +351,11 @@ class SettingsSheet : DialogFragment() {
             val okCameras = Prefs.setSelectedCameras(ctx, toSave)
             val okRes = Prefs.setResolution(ctx, if (rb480.isChecked) Prefs.RES_480 else Prefs.RES_720)
             val okAuto = Prefs.setAutoStart(ctx, swAuto.isChecked) &&
-                    Prefs.setKeepAliveOverlay(ctx, swKeepAlive.isChecked) &&
+                    Prefs.setAutoBoot(ctx, swAutoBoot.isChecked) &&
                     Prefs.setDebugBlink(ctx, swDebugBlink.isChecked)
+            val okGear = Prefs.setGearAutoStart(ctx, swGearStart.isChecked) &&
+                    Prefs.setGearAutoStopOnP(ctx, swGearStopP.isChecked) &&
+                    Prefs.setFrontCam(ctx, swFrontCam.isChecked)
 
             // 画面缩放：直接取滑块值（0.5~3.0，步进 0.1）
             val okZoom = Prefs.setZoomSingle(ctx, progressToZoom(sbSingle.progress)) &&
@@ -212,7 +371,7 @@ class SettingsSheet : DialogFragment() {
                     (if (rbLoopPercent.isChecked) Prefs.setLoopPercent(ctx, progressToPct(sbLoop.progress))
                      else Prefs.setLoopFixedGb(ctx, progressToFixed(sbLoop.progress)))
 
-            if (okCameras && okRes && okAuto && okZoom && okAspect && okLoop) {
+            if (okCameras && okRes && okAuto && okGear && okZoom && okAspect && okLoop) {
                 Toast.makeText(ctx, "设置已保存", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(ctx, "设置保存失败，请重试", Toast.LENGTH_LONG).show()

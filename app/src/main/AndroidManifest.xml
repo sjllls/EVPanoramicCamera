@@ -4,6 +4,9 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 本地 ADB 通道（127.0.0.1:5555）：车机信号读取与自授权；缺少此权限时
+         Java Socket 构造即抛 EPERM，握手根本不会发生 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- 后台录制保活：1 像素透明悬浮窗（提升进程优先级到"可见"级） -->
@@ -12,6 +15,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 引导用户加入电池优化白名单 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 开机自启（车机上电后自动打开 App） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 传统外部存储：配合 targetSdk 29 + requestLegacyExternalStorage，
          Android 9/10/11 车机均可直连写入 /storage/<UUID> 外置硬盘 -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -38,6 +43,11 @@
         </activity>
 
         <activity
+            android:name=".permissions.PermissionsActivity"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize" />
+
+        <activity
             android:name=".playback.PlaybackActivity"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize" />
@@ -51,6 +61,41 @@
             android:name=".service.RecordingService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+
+        <!-- 副屏保活 Activity：启动到空闲副屏，使进程持有"副屏 top task"，
+             规避厂商 FwManager 的 inactive-kill 查杀 -->
+        <activity
+            android:name=".service.ClusterKeepAliveActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+
+        <!-- 无障碍保活服务：由 ADB 自授权写入系统安全设置启用，
+             系统长期绑定，提升进程优先级；不读取窗口内容 -->
+        <service
+            android:name=".service.Mg4AccessibilityService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- 开机自启：BOOT_COMPLETED / QUICKBOOT_POWERON / MY_PACKAGE_REPLACED -->
+        <receiver
+            android:name=".service.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

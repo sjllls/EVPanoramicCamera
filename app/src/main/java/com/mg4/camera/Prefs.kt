@@ -8,7 +8,14 @@ object Prefs {
     private const val KEY_CAMERAS = "selected_cameras"
     private const val KEY_RES = "resolution"
     private const val KEY_AUTO = "auto_start"
-    private const val KEY_KEEP_ALIVE = "keep_alive_overlay"
+    private const val KEY_AUTO_BOOT = "auto_boot"
+    private const val KEY_GEAR_TRIGGER = "gear_trigger"
+    /** 非 P 档自动开始录制（独立开关，监听除 P 档外的所有档位） */
+    private const val KEY_GEAR_START = "gear_nonp_start"
+    /** 挂入 P 档自动停止录制（独立开关） */
+    private const val KEY_GEAR_STOP_P = "gear_p_stop"
+    /** 启用前摄：行驶档强制结束原厂 DVR 进程，P 档恢复 */
+    private const val KEY_FRONT_CAM = "front_cam_enable"
     private const val KEY_DEBUG_BLINK = "debug_blink"
     private const val KEY_STORAGE = "storage_path"
     private const val KEY_ZOOM_SINGLE = "zoom_single"
@@ -52,14 +59,73 @@ object Prefs {
 
     fun autoStart(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_AUTO, false)
 
+    /**
+     * 档位自动录制触发模式（旧版设置，保留兼容读取；新版由两个独立开关替代）。
+     * GEAR_OFF/D/R/DR 仅用于迁移旧配置，UI 不再展示。
+     */
+    const val GEAR_OFF = 0
+    const val GEAR_D = 1
+    const val GEAR_R = 2
+    const val GEAR_DR = 3
+
     fun setAutoStart(ctx: Context, value: Boolean): Boolean =
         sp(ctx).edit().putBoolean(KEY_AUTO, value).commit()
 
-    /** 后台录制保活：录制中切后台时叠加 1 像素透明悬浮窗（默认开启） */
-    fun keepAliveOverlay(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_KEEP_ALIVE, true)
+    /** 开机自启：车机上电后自动打开 App */
+    fun autoBoot(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_AUTO_BOOT, false)
 
-    fun setKeepAliveOverlay(ctx: Context, value: Boolean): Boolean =
-        sp(ctx).edit().putBoolean(KEY_KEEP_ALIVE, value).commit()
+    fun setAutoBoot(ctx: Context, value: Boolean): Boolean =
+        sp(ctx).edit().putBoolean(KEY_AUTO_BOOT, value).commit()
+
+    /**
+     * 档位自动开始录制（旧版单一模式，保留兼容；新版请用 gearAutoStart / gearAutoStopOnP）。
+     */
+    fun gearTrigger(ctx: Context): Int = sp(ctx).getInt(KEY_GEAR_TRIGGER, GEAR_OFF)
+
+    fun setGearTrigger(ctx: Context, value: Int): Boolean =
+        sp(ctx).edit().putInt(KEY_GEAR_TRIGGER, value).commit()
+
+    /**
+     * 非 P 档自动开始录制：挂入 R / N / D 等所有非驻车档位时自动开录。
+     * 首次读取时把旧版「档位自动录制 = D/R/D+R」配置迁移为开启。
+     */
+    fun gearAutoStart(ctx: Context): Boolean {
+        val sp = sp(ctx)
+        if (!sp.contains(KEY_GEAR_START) && sp.getInt(KEY_GEAR_TRIGGER, GEAR_OFF) != GEAR_OFF) {
+            sp.edit().putBoolean(KEY_GEAR_START, true).apply()
+            return true
+        }
+        return sp.getBoolean(KEY_GEAR_START, false)
+    }
+
+    fun setGearAutoStart(ctx: Context, value: Boolean): Boolean =
+        sp(ctx).edit().putBoolean(KEY_GEAR_START, value).commit()
+
+    /**
+     * P 档自动停止录制：与「非 P 档自动开始录制」彼此独立，
+     * 关闭后即使切回 P 档也保持当前录制状态（手动录制场景）。
+     * 迁移旧版「档位自动录制 ≠ 关闭」配置时默认开启。
+     */
+    fun gearAutoStopOnP(ctx: Context): Boolean {
+        val sp = sp(ctx)
+        if (!sp.contains(KEY_GEAR_STOP_P) && sp.getInt(KEY_GEAR_TRIGGER, GEAR_OFF) != GEAR_OFF) {
+            sp.edit().putBoolean(KEY_GEAR_STOP_P, true).apply()
+            return true
+        }
+        return sp.getBoolean(KEY_GEAR_STOP_P, false)
+    }
+
+    fun setGearAutoStopOnP(ctx: Context, value: Boolean): Boolean =
+        sp(ctx).edit().putBoolean(KEY_GEAR_STOP_P, value).commit()
+
+    /**
+     * 启用前摄：通过 ADB 在行驶档强制结束原厂 com.zone.service.dvr 进程（force-stop，
+     * 不 disable），P 档时主动重新拉起，恢复原厂哨兵/前视能力。
+     */
+    fun frontCam(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_FRONT_CAM, false)
+
+    fun setFrontCam(ctx: Context, value: Boolean): Boolean =
+        sp(ctx).edit().putBoolean(KEY_FRONT_CAM, value).commit()
 
     /**
      * 保活调试模式：开启后，保活窗口（悬浮窗/副屏）中的透明像素

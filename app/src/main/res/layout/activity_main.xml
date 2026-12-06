@@ -55,22 +55,7 @@
         app:layout_constraintStart_toEndOf="@id/tvClock"
         app:layout_constraintTop_toTopOf="@id/tvTitle" />
 
-    <!-- 右上角：半透明设置按钮 -->
-    <ImageButton
-        android:id="@+id/btnSettings"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:layout_marginTop="6dp"
-        android:layout_marginEnd="20dp"
-        android:alpha="0.55"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="设置"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_settings"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
-    <!-- 摄像头预览网格 -->
+    <!-- 摄像头预览网格：占满标题栏与底部 Dock 之间的区域，消除下方空白 -->
     <GridLayout
         android:id="@+id/gridPreviews"
         android:layout_width="0dp"
@@ -80,26 +65,32 @@
         android:layout_marginEnd="16dp"
         android:layout_marginBottom="8dp"
         android:columnCount="2"
-        app:layout_constraintBottom_toTopOf="@id/controlBar"
+        app:layout_constraintBottom_toTopOf="@id/dockBar"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/tvTitle" />
 
-    <!-- 底部控制栏 -->
+    <!-- ============ 底部 Dock ============ -->
     <LinearLayout
-        android:id="@+id/controlBar"
+        android:id="@+id/dockBar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="72dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:layout_marginBottom="10dp"
+        android:background="#E61A1F26"
         android:gravity="center"
         android:orientation="horizontal"
-        app:layout_constraintBottom_toBottomOf="parent">
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
 
+        <!-- 暂停 -->
         <ImageButton
             android:id="@+id/btnPause"
-            android:layout_width="52dp"
+            android:layout_width="0dp"
             android:layout_height="52dp"
-            android:layout_marginEnd="28dp"
+            android:layout_weight="1"
             android:alpha="0.85"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="暂停"
@@ -109,28 +100,50 @@
         <!-- 录制主按钮：未录制=开始，录制中=停止（切换键，无独立停止按钮） -->
         <ImageButton
             android:id="@+id/btnRecord"
-            android:layout_width="72dp"
-            android:layout_height="72dp"
+            android:layout_width="0dp"
+            android:layout_height="62dp"
+            android:layout_weight="1.3"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="开始/停止录制"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_play_circle" />
-    </LinearLayout>
 
-    <!-- 右下角：回放入口 -->
-    <ImageButton
-        android:id="@+id/btnPlayback"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_marginEnd="20dp"
-        android:layout_marginBottom="18dp"
-        android:alpha="0.6"
-        android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="回放"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_play_circle"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent" />
+        <!-- 媒体回放 -->
+        <ImageButton
+            android:id="@+id/btnPlayback"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_weight="1"
+            android:alpha="0.75"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="媒体回放"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_play_circle" />
+
+        <!-- 权限管理 -->
+        <ImageButton
+            android:id="@+id/btnPermissions"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_weight="1"
+            android:alpha="0.75"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="权限管理"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_permission" />
+
+        <!-- 设置 -->
+        <ImageButton
+            android:id="@+id/btnSettings"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_weight="1"
+            android:alpha="0.75"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="设置"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_settings" />
+    </LinearLayout>
 
     <!-- 全屏预览层：点击某个预览格进入，左上角半透明返回 -->
     <FrameLayout

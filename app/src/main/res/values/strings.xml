@@ -7,4 +7,5 @@
     <string name="need_camera_permission">需要相机权限才能录制</string>
     <string name="need_storage">请先选择录像存储目录</string>
     <string name="select_camera_folder">选择摄像头文件夹</string>
+    <string name="a11y_description">后台录制保活服务，不读取屏幕内容，仅保持进程优先级</string>
 </resources>

@@ -68,8 +68,9 @@ object KeepAliveOverlay {
     /**
      * 保活窗口内容：普通模式 1×1 全透明；调试模式 48px 红点 + 呼吸闪烁动画。
      * 两种模式均不可触摸、不抢焦点。
+     * 供悬浮窗 / 副屏 Presentation / 副屏 Activity（ClusterKeepAliveActivity）共用。
      */
-    private fun buildContent(ctx: Context, debug: Boolean): View = View(ctx).apply {
+    fun createContentView(ctx: Context, debug: Boolean): View = View(ctx).apply {
         if (debug) {
             background = android.graphics.drawable.ShapeDrawable(
                 android.graphics.drawable.shapes.OvalShape()
@@ -87,7 +88,7 @@ object KeepAliveOverlay {
 
     private fun showOverlay(ctx: Context, debug: Boolean): Boolean = try {
         val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val v = buildContent(ctx, debug)
+        val v = createContentView(ctx, debug)
         val size = if (debug) DEBUG_DOT_SIZE else 1
         val lp = WindowManager.LayoutParams(
             size, size,
@@ -171,7 +172,7 @@ object KeepAliveOverlay {
 
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
-            setContentView(buildContent(context, debug))
+            setContentView(createContentView(context, debug))
             window?.let { w ->
                 val size = if (debug) DEBUG_DOT_SIZE else 1
                 val lp = w.attributes
