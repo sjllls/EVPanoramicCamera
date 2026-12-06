@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
+import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.RadioButton
@@ -262,8 +263,29 @@ class SettingsSheet : DialogFragment() {
             }
         }
 
-        // 诊断区：实时显示 ADB / AppOps / 档位状态，避免只能靠 *:E 日志盲猜
+        // 副屏（仪表/副驾屏）：开启=下发 request=0（副屏显示自己的正常界面），
+        // 关闭=下发 request=1（副屏转入等待地图 Surface，百度地图禁用时会黑屏卡加载中）
+        val swClusterSignal = v.findViewById<Switch>(R.id.swClusterSignal)
+        swClusterSignal.isChecked = Prefs.clusterSignal(ctx)
+        v.findViewById<Button>(R.id.btnClusterOn).setOnClickListener {
+            com.mg4.camera.service.ClusterSignalBridge.enableSecondaryScreen(ctx)
+            Toast.makeText(ctx, "已开启副屏", Toast.LENGTH_SHORT).show()
+        }
+        v.findViewById<Button>(R.id.btnClusterOff).setOnClickListener {
+            com.mg4.camera.service.ClusterSignalBridge.disableSecondaryScreen(ctx)
+            Toast.makeText(ctx, "已关闭副屏", Toast.LENGTH_SHORT).show()
+        }
+
+        // 悬浮图标位置复位：拖动把图标拖进状态栏后一键救回（拖动本身也有状态栏安全线）
+        v.findViewById<Button>(R.id.btnResetFloatIcon).setOnClickListener {
+            com.mg4.camera.service.FloatingCameraIcon.resetPosition(ctx)
+            Toast.makeText(ctx, "已复位到状态栏下方默认位置", Toast.LENGTH_SHORT).show()
+        }
+
+        // 诊断区：默认**关闭**——关闭时不刷新、不统计、不显示，
+        // 避免 1.5s 轮询在长时间运行中累积（计数与文本会一直增长）
         val tvDiag = v.findViewById<TextView>(R.id.tvDiag)
+        val swDiag = v.findViewById<Switch>(R.id.swDiag)
         fun opState(name: String): String {
           return try {
             val mgr = ctx.getSystemService(AppOpsManager::class.java)
@@ -307,24 +329,50 @@ class SettingsSheet : DialogFragment() {
                 append("无障碍：").append(com.mg4.camera.service.AdbBootstrap.accessibilityState(ctx))
                     .append("（服务").append(if (com.mg4.camera.service.Mg4AccessibilityService.connected)
                         "已连接" else "未连接").append("）\n")
-                append("档位：").append(com.mg4.camera.service.VehicleSignal.lastRaw.take(90))
+                append("档位：").append(com.mg4.camera.service.VehicleSignal.lastRaw.take(90)).append('\n')
+                append("副屏：Display ").append(com.mg4.camera.service.ClusterKeepAliveActivity.lastDisplayId)
+                    .append("  ").append(com.mg4.camera.service.ClusterSignalBridge.lastStatus.take(60))
             }
         }
-        refreshDiag()
-        val tick = object : Runnable {
-            override fun run() {
-                if (!isAdded) return
+        fun stopDiagTick() {
+            diagRunnable?.let { diagHandler.removeCallbacks(it) }
+            diagRunnable = null
+        }
+
+        fun applyDiag(enabled: Boolean) {
+            if (enabled) {
+                tvDiag.visibility = View.VISIBLE
                 refreshDiag()
-                diagHandler.postDelayed(this, 1500L)
+                stopDiagTick()
+                val tick = object : Runnable {
+                    override fun run() {
+                        if (!isAdded) return
+                        refreshDiag()
+                        diagHandler.postDelayed(this, 1500L)
+                    }
+                }
+                diagRunnable = tick
+                diagHandler.postDelayed(tick, 1500L)
+            } else {
+                // 关闭即停止刷新并把之前的数据清零（计数、错误、文本全部归零）
+                stopDiagTick()
+                tvDiag.text = ""
+                tvDiag.visibility = View.GONE
+                com.mg4.camera.service.LocalAdb.resetDiagnostics()
             }
         }
-        diagRunnable = tick
-        diagHandler.postDelayed(tick, 1500L)
+
+        swDiag.isChecked = Prefs.diagEnabled(ctx)
+        applyDiag(swDiag.isChecked)
+        swDiag.setOnCheckedChangeListener { _, checked ->
+            Prefs.setDiagEnabled(ctx, checked)
+            applyDiag(checked)
+        }
 
         v.findViewById<Button>(R.id.btnRetryAuth).setOnClickListener {
             com.mg4.camera.service.AdbBootstrap.retry(ctx)
             Toast.makeText(ctx, "已重新开始授权流程", Toast.LENGTH_SHORT).show()
-            refreshDiag()
+            if (swDiag.isChecked) refreshDiag()
         }
         v.findViewById<Button>(R.id.btnImportKey).setOnClickListener {
             try {
@@ -356,6 +404,8 @@ class SettingsSheet : DialogFragment() {
             val okGear = Prefs.setGearAutoStart(ctx, swGearStart.isChecked) &&
                     Prefs.setGearAutoStopOnP(ctx, swGearStopP.isChecked) &&
                     Prefs.setFrontCam(ctx, swFrontCam.isChecked)
+            // 副屏：启动时自动开启
+            val okCluster = Prefs.setClusterSignal(ctx, swClusterSignal.isChecked)
 
             // 画面缩放：直接取滑块值（0.5~3.0，步进 0.1）
             val okZoom = Prefs.setZoomSingle(ctx, progressToZoom(sbSingle.progress)) &&
@@ -371,7 +421,7 @@ class SettingsSheet : DialogFragment() {
                     (if (rbLoopPercent.isChecked) Prefs.setLoopPercent(ctx, progressToPct(sbLoop.progress))
                      else Prefs.setLoopFixedGb(ctx, progressToFixed(sbLoop.progress)))
 
-            if (okCameras && okRes && okAuto && okGear && okZoom && okAspect && okLoop) {
+            if (okCameras && okRes && okAuto && okGear && okCluster && okZoom && okAspect && okLoop) {
                 Toast.makeText(ctx, "设置已保存", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(ctx, "设置保存失败，请重试", Toast.LENGTH_LONG).show()

@@ -63,12 +63,22 @@ object LocalAdb {
     var authorizationPending: Boolean = false
         private set
 
-    /** 已成功握手的次数（诊断用） */
+    /** 已成功握手的次数（诊断用；用 Long 避免长时间运行溢出） */
     @Volatile
-    var handshakeCount: Int = 0
+    var handshakeCount: Long = 0L
         private set
 
     private var lastLoggedError: String = ""
+
+    /**
+     * 诊断统计清零：诊断开关关闭时调用，避免长期运行把计数一直累加。
+     * 只清统计值，不影响已建立的 ADB 通道。
+     */
+    fun resetDiagnostics() {
+        handshakeCount = 0L
+        lastError = ""
+        lastLoggedError = ""
+    }
 
     /**
      * 初始化 ADB RSA 密钥（PKCS#8 持久化在 App 私有目录 adbkey.p8）。

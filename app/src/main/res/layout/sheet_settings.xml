@@ -525,10 +525,10 @@
                     android:textSize="12sp" />
 
                 <TextView
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:text="诊断与授权"
+                    android:layout_marginTop="16dp"
+                    android:text="副屏（仪表 / 副驾屏）"
                     android:textColor="@color/primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -537,6 +537,69 @@
                     android:layout_height="1dp"
                     android:layout_marginTop="4dp"
                     android:background="#37424F" />
+
+                <Switch
+                    android:id="@+id/swClusterSignal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="副屏自动开启（App 启动时下发开启信号，免百度地图）"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnClusterOn"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:backgroundTint="@color/panel"
+                        android:text="开启副屏"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnClusterOff"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="@color/panel"
+                        android:text="关闭副屏"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnResetFloatIcon"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:backgroundTint="@color/panel"
+                    android:text="复位悬浮图标位置（回到状态栏下方默认点）"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp" />
+
+                <!-- 诊断与授权并入「系统」栏：不再单独设分栏标题，仅用分隔线区隔 -->
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="14dp"
+                    android:background="#37424F" />
+
+                <Switch
+                    android:id="@+id/swDiag"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="显示诊断信息（默认关闭；关闭时停止刷新并清零）"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
 
                 <TextView
                     android:id="@+id/tvDiag"
@@ -547,7 +610,8 @@
                     android:padding="10dp"
                     android:text="读取中…"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:visibility="gone" />
 
                 <LinearLayout
                     android:layout_width="match_parent"

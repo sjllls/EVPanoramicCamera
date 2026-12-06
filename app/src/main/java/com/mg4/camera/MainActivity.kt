@@ -98,7 +98,18 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 前台/后台追踪：App 在前台不显示导航栏相机悬浮图标，退到后台才显示
+        com.mg4.camera.service.AppForeground.install(application)
         resumeRequested = intent?.getBooleanExtra(EXTRA_RESUME_RECORDING, false) ?: false
+        // Activity 被系统回收后重建（从悬浮窗图标/通知回到 App 的常见路径）：
+        // 录制服务仍在跑说明此前正在录制，标记强制恢复，避免录像被无声中断
+        if (!resumeRequested && RecordingService.running) {
+            resumeRequested = true
+            android.util.Log.i(
+                "MG4Lifecycle",
+                "Activity 重建时录制服务仍在运行，标记强制恢复录制"
+            )
+        }
 
         storage = StorageManager(this)
         manager = RecordingManager(this, storage)
@@ -108,6 +119,12 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         tvStatus.text = ""
         btnRecord = findViewById(R.id.btnRecord)
         btnPause = findViewById(R.id.btnPause)
+
+        // 副屏：App 启动即下发 request=0，让副屏直接显示自己的正常界面，
+        // 不再依赖已禁用的百度地图（实测 request=1 会让副屏黑屏卡"加载中"）
+        if (Prefs.clusterSignal(this)) {
+            com.mg4.camera.service.ClusterSignalBridge.enableSecondaryScreen(this)
+        }
 
         findViewById<ImageButton>(R.id.btnSettings).setOnClickListener {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -154,8 +171,8 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         com.mg4.camera.service.AdbBootstrap.addCallback(bootstrapCallback)
         com.mg4.camera.service.AdbBootstrap.initialize(this)
 
-        // 导航栏相机图标：权限到位后常驻显示（App 存活即显示），不再随前后台切换隐藏
-        com.mg4.camera.service.FloatingCameraIcon.refresh(this)
+        // 导航栏相机图标不在启动时显示：前台由 AppForeground 保持隐藏，
+        // 首次显示由 App 退到后台（onActivityStopped 计数归零）时触发
 
         requestPermissions()
 
@@ -168,8 +185,10 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     private val bootstrapCallback = object : com.mg4.camera.service.AdbBootstrap.Callback {
         override fun onReady(adbReady: Boolean) {
             com.mg4.camera.service.FactoryDvr.resync(Prefs.frontCam(this@MainActivity))
-            // 自授权完成后悬浮窗权限才真正生效，此时显示导航栏图标
-            com.mg4.camera.service.FloatingCameraIcon.refresh(this@MainActivity)
+            // 自授权完成后悬浮窗权限才真正生效；前台不显示，仅在后台补一次
+            if (!com.mg4.camera.service.AppForeground.isForeground) {
+                com.mg4.camera.service.FloatingCameraIcon.refresh(this@MainActivity)
+            }
             flushPendingAutoStart()
         }
     }
@@ -257,12 +276,31 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         lifecycleHandler.removeCallbacks(bgReleaseTask)
         if (camsReleased) {
             camsReleased = false
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+            if (manager.isRecording) {
+                // 后台期间已由档位/恢复逻辑重新开录，此时重建会话会把录像打断，
+                // 直接跳过（预览 Surface 由 TextureView 回调自行重绑）
+                android.util.Log.i(
+                    "MG4Lifecycle",
+                    "回前台时仍在录制，跳过会话重建以避免中断录像"
+                )
+            } else if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 == PackageManager.PERMISSION_GRANTED
             ) {
                 reacquireCameras()
             }
         }
+        // 状态文字与实际录制状态对齐（此前出现过"录像已断但顶部仍显示录制中"）
+        syncRecordingUi()
+    }
+
+    /** 把顶部状态文字 / 按钮 / 悬浮窗红点同步为 manager 的真实状态 */
+    private fun syncRecordingUi() {
+        if (manager.isRecording) {
+            tvStatus.setText(R.string.recording)
+        } else {
+            tvStatus.text = ""
+        }
+        updateButtons()
     }
 
     override fun onPause() {
@@ -344,6 +382,10 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         }
 
         findViewById<ImageButton>(R.id.btnFsBack).setOnClickListener { exitFullscreen() }
+
+        // 反向切换：已进入单路放大界面后再点一下画面，直接回到网格主界面
+        // （与点击预览格进入互为反向，左上角返回按钮仍然有效）
+        fsPreview.setOnClickListener { exitFullscreen() }
     }
 
     /** 进入某路全屏预览 */
@@ -423,6 +465,9 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     }
 
     private fun buildPreviews() {
+        // 重建预览会销毁全部录制会话：记录重建前是否在录，重建后自动接续，
+        // 避免"回前台刷新界面把录像打断"
+        val wasRecording = manager.isRecording
         manager.stopAll()
         manager.releaseAll()
         // 重建会重置全部会话，全屏层一并复位
@@ -442,6 +487,11 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         )
         if (ids.isEmpty()) {
             Toast.makeText(this, "请在右下角设置中选择摄像头", Toast.LENGTH_SHORT).show()
+            if (wasRecording) {
+                // 没有可用摄像头就无法继续录制：把状态文字与服务一并收尾，避免"假录制"
+                com.mg4.camera.service.RecordingService.start(this, false)
+                tvStatus.text = ""
+            }
             updateButtons()
             return
         }
@@ -506,6 +556,12 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         //（grid 已布局后 doOnLayout 不再触发）。
         grid.doOnLayout { layoutPreviews() }
         grid.post { layoutPreviews() }
+        // 重建前在录制：会话已被 releaseAll 清掉，这里重新拉起录制（新分段接续）
+        if (wasRecording) {
+            manager.startAll(ids)
+            tvStatus.setText(R.string.recording)
+            android.util.Log.i("MG4Lifecycle", "预览重建后恢复录制（${ids.size} 路）")
+        }
         updateButtons()
     }
 
@@ -885,8 +941,15 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         manager.startAll(selectedIds)
         RecordingService.start(this, true)
         // 副屏保活 Activity：进程持有副屏 top task，规避厂商 FwManager 的
-        // inactive-kill（前台服务/Presentation 均无效，必须持有屏幕任务）。默认开启
+        // inactive-kill（前台服务/Presentation 均无效，必须持有屏幕任务）。
+        // 同时：副屏一旦有 top task 就不再停在"地图加载中"（百度 navi 被禁用后
+        // 副屏没有任何 App 持有任务，是其卡加载中的根因）。默认开启
         com.mg4.camera.service.ClusterKeepAliveActivity.start(this)
+        // 协议层：确保副屏保持"已开启"（request=0）。录制开始只是一次兜底重发，
+        // 真正的开启时机是 App 启动（见 onCreate）
+        if (Prefs.clusterSignal(this)) {
+            com.mg4.camera.service.ClusterSignalBridge.enableSecondaryScreen(this)
+        }
         tvStatus.setText(R.string.recording)
         updateButtons()
     }
@@ -914,6 +977,8 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     private fun stopRecording() {
         manager.stopAll()
         com.mg4.camera.service.ClusterKeepAliveActivity.stop()
+        // 注意：不在这里关闭副屏（request=1 会让副屏黑屏卡加载中），
+        // 副屏状态由用户显式点「关闭副屏」或退出 App 时决定
         com.mg4.camera.service.KeepAliveOverlay.hide(this)
         RecordingService.start(this, false)
         tvStatus.text = ""
@@ -993,7 +1058,8 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
 
     private fun updateButtons() {
         val recording = manager.isRecording
-        btnRecord.setImageResource(if (recording) R.drawable.ic_stop else R.drawable.ic_play_circle)
+        // 未录制：红点圆环（录制图标）；录制中：方块（停止图标）
+        btnRecord.setImageResource(if (recording) R.drawable.ic_stop else R.drawable.ic_rec)
         btnPause.alpha = if (recording) 0.9f else 0.35f
         // 导航栏相机图标：录制中镜头红点闪烁
         com.mg4.camera.service.FloatingCameraIcon.setRecording(recording)
@@ -1047,9 +1113,16 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         com.mg4.camera.service.VehicleSignal.removeListener(gearListener)
         com.mg4.camera.service.VehicleSignal.stop()
         com.mg4.camera.service.KeepAliveOverlay.hide(this)
-        com.mg4.camera.service.FloatingCameraIcon.hide(this)
+        // 不在此处隐藏相机悬浮图标：onStop 已把它切到后台显示状态，
+        // onDestroy 再 hide 会把刚显示的图标打掉（退到桌面后图标应常驻）
+        // 仅解绑 naviservice，不下发 request=1 —— 副屏状态保持不动
+        com.mg4.camera.service.ClusterSignalBridge.stop(this)
+        val wasRecordingAtDestroy = manager.isRecording
         manager.releaseAll()
-        RecordingService.start(this, false)
+        // 录制中销毁（系统回收后台 Activity 的常见情形）：当前分段随 releaseAll 正常收尾，
+        // 但保留录制服务与"录制中"标志——新实例 onCreate 据此自动恢复录制，
+        // 否则从悬浮窗图标回到 App 后录像会永久停在那里
+        if (!wasRecordingAtDestroy) RecordingService.start(this, false)
         super.onDestroy()
     }
 }

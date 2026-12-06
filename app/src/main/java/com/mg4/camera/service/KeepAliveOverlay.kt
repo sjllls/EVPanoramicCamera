@@ -59,10 +59,27 @@ object KeepAliveOverlay {
     fun show(ctx: Context) {
         if (overlayView != null || presentation != null) return
         val debug = com.mg4.camera.Prefs.debugBlink(ctx)
+        // 调试模式：红色呼吸点必须落在**副屏**右上角。
+        // 主屏悬浮窗（TYPE_APPLICATION_OVERLAY）会画在主屏右上角，因此调试时优先副屏：
+        //   1) 副屏占位 Activity 已在画红点 -> 直接复用，不重复叠加
+        //   2) 副屏 Presentation（无需权限）
+        //   3) 都没有才退回主屏悬浮窗（打警告日志，便于判断副屏是否真的没被占用）
+        if (debug) {
+            if (ClusterKeepAliveActivity.alive) {
+                android.util.Log.i(TAG, "debug dot already drawn by cluster activity, skip extra window")
+                return
+            }
+            if (showPresentation(ctx, true)) return
+            if (granted(ctx) && showOverlay(ctx, true)) {
+                android.util.Log.w(TAG, "debug dot fell back to MAIN screen (no secondary display)")
+                return
+            }
+            return
+        }
         // 策略 1：悬浮窗（有权限时优先，窗口叠加更独立于 Activity 生命周期）
-        if (granted(ctx) && showOverlay(ctx, debug)) return
+        if (granted(ctx) && showOverlay(ctx, false)) return
         // 策略 2：副屏 Presentation（无需权限）
-        showPresentation(ctx, debug)
+        showPresentation(ctx, false)
     }
 
     /**
@@ -111,7 +128,8 @@ object KeepAliveOverlay {
     }
 
     private fun showPresentation(ctx: Context, debug: Boolean): Boolean {
-        val displays = secondaryDisplays(ctx)
+        // 优先副屏 Display 1（仪表/副驾屏），其余按 displayId 升序兜底
+        val displays = secondaryDisplays(ctx).sortedBy { if (it.displayId == 1) 0 else it.displayId }
         if (displays.isEmpty()) {
             android.util.Log.w(TAG, "no secondary display, keep-alive degraded to foreground service only")
             return false

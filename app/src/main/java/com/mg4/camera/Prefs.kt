@@ -17,6 +17,9 @@ object Prefs {
     /** 启用前摄：行驶档强制结束原厂 DVR 进程，P 档恢复 */
     private const val KEY_FRONT_CAM = "front_cam_enable"
     private const val KEY_DEBUG_BLINK = "debug_blink"
+    private const val KEY_CLUSTER_SIGNAL = "cluster_signal"
+    private const val KEY_CLUSTER_DISPLAY = "cluster_display"
+    private const val KEY_DIAG = "diag_enabled"
     private const val KEY_STORAGE = "storage_path"
     private const val KEY_ZOOM_SINGLE = "zoom_single"
     private const val KEY_ZOOM_FULLSCREEN = "zoom_fullscreen"
@@ -26,6 +29,10 @@ object Prefs {
     private const val KEY_LOOP_MODE = "loop_mode"
     private const val KEY_LOOP_GB = "loop_fixed_gb"
     private const val KEY_LOOP_PCT = "loop_percent"
+    /** 导航栏相机悬浮图标的落点（长按拖动后保存；-100000 表示未设置，用默认位置） */
+    private const val KEY_FLOAT_ICON_X = "float_icon_x"
+    private const val KEY_FLOAT_ICON_Y = "float_icon_y"
+    private const val NO_FLOAT_POS = -100000
 
     const val RES_720 = 0
     const val RES_480 = 1
@@ -137,8 +144,40 @@ object Prefs {
     fun setDebugBlink(ctx: Context, value: Boolean): Boolean =
         sp(ctx).edit().putBoolean(KEY_DEBUG_BLINK, value).commit()
 
-    /** 录像存储根目录（直连路径，如 /storage/1F13-3D4D） */
-    fun storagePath(ctx: Context): String? = sp(ctx).getString(KEY_STORAGE, null)
+    // ---------------- 副屏（仪表/副驾屏）显示 ----------------
+
+    /**
+     * 副屏自动开启（默认开启）：App 启动时向原厂 naviservice 下发 `request=0`，
+     * 让副屏直接显示自己的正常界面，不再依赖已禁用的百度地图
+     * com.zone.hmi.navi（实测 `request=1` 会让副屏黑屏卡"加载中"）。
+     */
+    fun clusterSignal(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_CLUSTER_SIGNAL, true)
+
+    fun setClusterSignal(ctx: Context, value: Boolean): Boolean =
+        sp(ctx).edit().putBoolean(KEY_CLUSTER_SIGNAL, value).commit()
+
+    /**
+     * 副屏占位 Activity 的目标屏 id：
+     * -1 = 自动（Display 1 优先，失败退到其它非主屏）；
+     * >= 0 = 强制指定。
+     */
+    fun clusterDisplay(ctx: Context): Int = sp(ctx).getInt(KEY_CLUSTER_DISPLAY, -1)
+
+    fun setClusterDisplay(ctx: Context, value: Int): Boolean =
+        sp(ctx).edit().putInt(KEY_CLUSTER_DISPLAY, value).commit()
+
+    // ---------------- 诊断面板（默认关闭，避免长期轮询） ----------------
+
+    /**
+     * 诊断栏显示开关，**默认关闭**：关闭时不刷新、不统计，诊断栏隐藏；
+     * 关闭动作会把已有统计清零。仅在排障时临时打开。
+     */
+    fun diagEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_DIAG, false)
+
+    fun setDiagEnabled(ctx: Context, value: Boolean): Boolean =
+        sp(ctx).edit().putBoolean(KEY_DIAG, value).commit()
+
+    /** 录像存储根目录（直连路径，如 /storage/1F13-3D4D） */    fun storagePath(ctx: Context): String? = sp(ctx).getString(KEY_STORAGE, null)
 
     fun setStoragePath(ctx: Context, path: String): Boolean =
         sp(ctx).edit().putString(KEY_STORAGE, path).commit()
@@ -204,4 +243,38 @@ object Prefs {
 
     fun setLoopPercent(ctx: Context, pct: Int): Boolean =
         sp(ctx).edit().putInt(KEY_LOOP_PCT, pct.coerceIn(5, 50)).commit()
+
+    // ---------------- 导航栏相机悬浮图标位置（长按拖动保存） ----------------
+
+    /** 用户拖动后的图标左上角坐标；null 表示未拖动过，使用内置默认位置 */
+    fun floatIconPos(ctx: Context): Pair<Int, Int>? {
+        val s = sp(ctx)
+        val x = s.getInt(KEY_FLOAT_ICON_X, NO_FLOAT_POS)
+        val y = s.getInt(KEY_FLOAT_ICON_Y, NO_FLOAT_POS)
+        return if (x == NO_FLOAT_POS || y == NO_FLOAT_POS) null else x to y
+    }
+
+    fun setFloatIconPos(ctx: Context, x: Int, y: Int): Boolean =
+        sp(ctx).edit().putInt(KEY_FLOAT_ICON_X, x).putInt(KEY_FLOAT_ICON_Y, y).commit()
+
+    /** 复位到默认位置（清除拖动记录） */
+    fun clearFloatIconPos(ctx: Context): Boolean =
+        sp(ctx).edit().remove(KEY_FLOAT_ICON_X).remove(KEY_FLOAT_ICON_Y).commit()
+
+    /**
+     * 默认落点版本：改默认位置时自增。旧版本保存的位置记录随之作废，
+     * 避免升级后仍沿用"贴屏幕顶、被状态栏挡住"的旧坐标。
+     */
+    private const val KEY_FLOAT_ICON_REV = "float_icon_rev"
+    private const val FLOAT_ICON_REV = 2
+
+    fun migrateFloatIconPosOnce(ctx: Context) {
+        val s = sp(ctx)
+        if (s.getInt(KEY_FLOAT_ICON_REV, 0) >= FLOAT_ICON_REV) return
+        s.edit()
+            .remove(KEY_FLOAT_ICON_X)
+            .remove(KEY_FLOAT_ICON_Y)
+            .putInt(KEY_FLOAT_ICON_REV, FLOAT_ICON_REV)
+            .commit()
+    }
 }

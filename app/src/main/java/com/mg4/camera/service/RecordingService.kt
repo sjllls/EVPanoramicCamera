@@ -36,6 +36,19 @@ class RecordingService : Service() {
         /** 红点呼吸闪烁间隔（毫秒）：亮/暗两态交替 */
         private const val BLINK_INTERVAL_MS = 800L
 
+        /**
+         * 服务当前是否处于"录制中"状态（进程内静态，跨 Activity 实例可见）。
+         * 用于 Activity 被系统回收重建后判断"此前正在录制"，从而自动恢复录制，
+         * 避免用户从悬浮窗/图标进入 App 时录像被无声中断。
+         */
+        @Volatile
+        var running: Boolean = false
+            private set
+
+        internal fun updateRunning(value: Boolean) {
+            running = value
+        }
+
         fun start(context: Context, recording: Boolean) {
             val intent = Intent(context, RecordingService::class.java)
                 .setAction(if (recording) ACTION_START else ACTION_STOP)
@@ -79,6 +92,7 @@ class RecordingService : Service() {
                 releaseWakeLock()
                 blinkHandler.removeCallbacks(blinkTask)
                 isForeground = false
+                updateRunning(false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -87,6 +101,7 @@ class RecordingService : Service() {
             null -> {
                 startRecordingNotification()
                 acquireWakeLock()
+                updateRunning(true)
                 try {
                     startActivity(
                         Intent(this, MainActivity::class.java)
@@ -100,6 +115,7 @@ class RecordingService : Service() {
             else -> {
                 startRecordingNotification()
                 acquireWakeLock()
+                updateRunning(true)
             }
         }
         // START_STICKY：录制期间被系统杀死后自动拉起，恢复录制
@@ -170,6 +186,7 @@ class RecordingService : Service() {
         blinkHandler.removeCallbacks(blinkTask)
         releaseWakeLock()
         isForeground = false
+        updateRunning(false)
         super.onDestroy()
     }
 }

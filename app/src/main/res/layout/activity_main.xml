@@ -97,7 +97,7 @@
             android:scaleType="fitCenter"
             android:src="@drawable/ic_pause" />
 
-        <!-- 录制主按钮：未录制=开始，录制中=停止（切换键，无独立停止按钮） -->
+        <!-- 录制主按钮：未录制=开始（红点圆环），录制中=停止（方块） -->
         <ImageButton
             android:id="@+id/btnRecord"
             android:layout_width="0dp"
@@ -106,9 +106,9 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="开始/停止录制"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_play_circle" />
+            android:src="@drawable/ic_rec" />
 
-        <!-- 媒体回放 -->
+        <!-- 媒体回放：历史录像（时钟）图标，与录制按钮区分 -->
         <ImageButton
             android:id="@+id/btnPlayback"
             android:layout_width="0dp"
@@ -118,7 +118,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="媒体回放"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_play_circle" />
+            android:src="@drawable/ic_playback" />
 
         <!-- 权限管理 -->
         <ImageButton
