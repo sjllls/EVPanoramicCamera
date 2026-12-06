@@ -32,6 +32,8 @@
 - **录制容错**：单路会话配置失败自动降级重试（全量流 → 去分析流 → 仅录制流）；断线重连限次退避；帧错误看门狗；单路故障不影响其它路与 App 本身
 - **后台保活录制**：录制期间运行前台服务（常驻通知，camera 类型；START_STICKY 被杀自动拉起），切入后台多路采集不中断
 - **多层防杀保活**：录制中切后台时自动叠加 1 像素透明窗口把进程提升到"可见"级（比前台服务更难被杀，默认开启无需开关），两条策略自动降级：悬浮窗（需"显示在其他应用上层"权限）→ 副屏 Presentation（参照高德地图"飞屏"机制，通过 DisplayManager 在仪表盘等第二块屏上显示，**无需任何权限**，1 像素全透明不拦截触摸、不影响仪表屏原 UI）；**副屏保活 Activity**：录制开始时自动将透明 Activity 启动到副屏（Display 1 仪表/副驾屏优先），使进程持有"副屏 top task"，规避部分车机厂商 FwManager 按屏幕任务列表的 inactive-kill 查杀（前台服务与悬浮窗对此类查杀无效）；配套**副屏自动开启**：App 启动时向原厂 naviservice 下发 `request=0`，副屏直接显示自己的正常界面，不再依赖百度地图+ 录制期间 PARTIAL_WAKE_LOCK 防 CPU 休眠 + 引导加入电池优化白名单（每次会话最多提示一次）
+- **录制会话与界面解耦（4.1）**：`RecordingManager` 由进程级 `RecordingHub` 持有，Activity 只负责预览显示——后台 Activity 被系统回收时**不再拆录制会话**，只解绑预览并把采集会话重建为「仅采集+编码」，录像连续不断段；重新进入 App 也只重绑预览面，不打断录像
+- **录制看门狗（4.1）**：无障碍服务（由系统绑定，进程等级高于「可见窗口」的悬浮窗）每 5 秒巡检——只要「服务认为应在录制」而会话已丢失，就当场后台补录，无需用户点进 App
 - **被杀自动恢复**：进程被系统杀死后，前台服务粘性重启并自动拉起 App，延时自动重新开录（行驶记录中断自动接续，仅在恢复点之后的画面缺失）
 - **后台省电与防误报**：未录制状态下切入后台 3 秒后自动释放全部摄像头，回到前台自动重新获取；App 在后台期间的摄像头错误不再弹出气泡提示
 - **延时自动录制**：开启"启动自动录制"后，App 启动延时 3 秒（等待多路摄像头就绪、避开启动期硬件负载高峰）再自动开录，避免部分 cam 因负载过高打开失败
@@ -167,7 +169,8 @@ Debug 版：`gradlew.bat assembleDebug`（无需签名配置）
         │   │   ├── CameraScanner.kt     # 摄像头自动侦测（含逐 ID 兜底探测）
         │   │   ├── CameraRecorder.kt    # 单路引擎：Camera2 采集/HEVC 硬编/动态码率/会话降级
         │   │   ├── MuxerWrapper.kt      # MP4 封装与 2 分钟无缝分段
-        │   │   └── RecordingManager.kt  # 多路管理（回调切主线程、错开启动）
+        │   │   ├── RecordingManager.kt  # 多路管理（回调切主线程、错开启动）
+        │   │   └── RecordingHub.kt      # 进程级录制宿主（会话不随 Activity 销毁）
         │   ├── playback/
         │   │   ├── PlaybackActivity.kt  # 回放浏览 + 多选删除
         │   │   ├── PlayerActivity.kt    # ExoPlayer 播放（倍速/拖拽）
@@ -269,6 +272,7 @@ adb logcat -s MG4KeepAlive MG4ClusterSignal                        # 落屏记�
 | 3.8 | 32 | 新增「副屏 top 争夺诊断」：经内建 ADB 采样 `dumpsys activity activities` / `dumpsys window displays`，只在值变化时记录，输出 Display 1 顶层任务切换时间线与本 App 占屏存活状态，用于定位"闪一下又回加载中"的抢占方；占屏 Activity 补齐 onPause/onStop/onDestroy 生命周期日志；naviservice 日志探针改为三级判定（`mMultiDisplayConnected` / `MultiDisplay 已收到消息` / 未连接），修正只认单一字段导致的"未 init"误报 |
 | 3.9 | 33 | 修复"点测试不再触发副屏一闪"：`start()` 幂等导致桥一旦绑定就不再重发（v3.7 那次闪烁恰是进程重启后首次绑定）；测试改为 `forceSequence()` 强制重跑 `0→1→查视图`，并新增「单步发 0 / 单步发 1 / 查视图状态」三个按钮用于把闪烁归因到具体某一帧；发送结果追加 `delivered` 与 `binderAlive`，区分"没送到"与"送到了但 naviservice 静默丢弃" |
 | 4.0 | 34 | **副屏显示定型**：实机单步验证确认 `request=0` 让副屏正常显示、`request=1` 使其黑屏卡"加载中"，据此把 `ClusterSignalBridge` 固化为 `enableSecondaryScreen()`（发 0）/ `disableSecondaryScreen()`（发 1），App 启动即自动发 0，停止录制不再改动副屏状态；清理全部过程性调试功能（top 争夺探针、读 naviservice 日志、强制重跑序列、查视图状态、副屏状态页），设置页只保留「副屏自动开启」开关与「开启副屏 / 关闭副屏」两个按钮；Dock 栏录制与回放图标区分——录制改红点圆环 `ic_rec`（录制中切方块 `ic_stop`），回放改历史时钟 `ic_playback`（原两者同为 `ic_play_circle`）；**导航栏相机图标改为"前台隐藏 / 后台显示"**——新增 `AppForeground`（Activity started/stopped 计数，前台不显示图标，切到桌面才显示），后台显示时通过 `FLAG_LAYOUT_IN_SCREEN` + `setFitInsetsTypes(0)` + 刘海短边模式提升层级，并支持**长按 450ms 拖动**、松手持久保存位置；默认落点定为屏宽 48%、距顶 2dp 基准行**下移 1.5 个图标高度（≈78dp）**——车机状态栏层级高于 overlay，贴顶会被遮挡点不到；拖动时钳制在状态栏安全线以下，设置 → 系统新增**「复位悬浮图标位置」**一键回到默认点；**诊断面板改为开关控制且默认关闭**——关闭时隐藏诊断栏、停止 1.5s 轮询、把握手计数/错误/文本清零（`LocalAdb.resetDiagnostics()`），`handshakeCount` 由 Int 改 Long，避免长期运行溢出；**单路放大改为可反向切换**——全屏预览画面加点击监听，再点一下即 `exitFullscreen()` 回到网格主界面（原来只能靠左上角返回按钮退出）；**修复"从悬浮窗回 App 录像被中断 + 顶部仍显示录制中"**——根因是后台释放过摄像头后 `onResume` 无条件 `reacquireCameras()`（内部 `stopAll/releaseAll`）把后台刚重开的录制拆掉，现改为录制中跳过会话重建、`buildPreviews()` 记录重建前状态并在重建后自动续录、`onDestroy` 录制中不再停录制服务（`RecordingService.running` 静态标志供新实例判断恢复）、新增 `syncRecordingUi()` 让状态文字与实际录制状态强制对齐；**保活调试红点改到副屏**——调试模式优先副屏（占位 Activity 右上角 48dp 红点 / 副屏 Presentation），仅在无副屏时退回主屏并打警告，`showPresentation` 优先 Display 1；**诊断与授权并入系统栏**，去掉独立分栏标题 |
+| 4.1 | 35 | **修复后台录像被中断的真根因**：此前 `RecordingManager` 由 MainActivity 持有，后台 Activity 被系统回收时 `onDestroy()` 直接 `releaseAll()` 把录制会话拆掉，才出现「悬浮窗还活着、录像却停了」——进程根本没死（悬浮窗由本进程 WindowManager 持有），只是承载 UI 的 Activity 被回收。现新增进程级宿主 `RecordingHub`（manager/storage 单例，只持 applicationContext），Activity 退化为纯显示器：销毁时只解绑预览并把会话重建为仅采集+编码（`CameraRecorder.detachPreviewKeepRecording`），MP4 不分段；重新进入 App 走 `buildPreviews(keepActiveRecording=true)`，同样不拆会话只重绑预览面；`RecordingService` 声明 `stopWithTask=false`，进程被强杀后粘性重启直接后台续录（`RecordingHub.resumeIfLost`），不再抢前台界面；**无障碍服务升级为录制看门狗**：`Mg4AccessibilityService` 由系统绑定（进程等级高于悬浮窗），每 5 秒巡检「服务在跑但会话丢失」并当场补录，日志 tag `MG4KeepAlive` 记录补录动作 |
 
 ---
 

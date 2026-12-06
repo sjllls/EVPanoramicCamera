@@ -57,9 +57,12 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize" />
 
+        <!-- stopWithTask=false：任务栈被清掉也不结束服务，
+             配合进程级 RecordingHub 让"退出界面"与"停止录像"彻底解耦 -->
         <service
             android:name=".service.RecordingService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="camera" />
 
         <!-- 副屏保活 Activity：启动到空闲副屏，使进程持有"副屏 top task"，

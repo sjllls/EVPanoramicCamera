@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import com.mg4.camera.camera.CameraRecorder
 import com.mg4.camera.camera.CameraScanner
+import com.mg4.camera.camera.RecordingHub
 import com.mg4.camera.camera.RecordingManager
 import com.mg4.camera.service.RecordingService
 import java.io.File
@@ -111,8 +112,8 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
             )
         }
 
-        storage = StorageManager(this)
-        manager = RecordingManager(this, storage)
+        storage = RecordingHub.storage(this)
+        manager = RecordingHub.manager(this)
         manager.listener = this
 
         tvStatus = findViewById(R.id.tvStatus)
@@ -449,7 +450,8 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     }
 
     private fun initIfNeeded() {
-        reacquireCameras()
+        // Activity 首次初始化 / 被回收后重建：已经在跑的录制会话保持不动
+        reacquireCameras(keepActiveRecording = true)
         // 启动时不再强制设置存储位置；仅在开始录制时提示
         // 进程被杀恢复（resumeRequested）时绕过自动录制开关强制调度
         maybeAutoStart(force = resumeRequested)
@@ -457,19 +459,32 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
     }
 
     /** （重新）采集摄像头元数据并重建预览，重新打开全部摄像头会话 */
-    private fun reacquireCameras() {
+    private fun reacquireCameras(keepActiveRecording: Boolean = false) {
         // 采集每路摄像头的传感器方向 / 镜像信息
         camMeta.clear()
         CameraScanner.detect(this).forEach { camMeta[it.id] = it }
-        buildPreviews()
+        buildPreviews(keepActiveRecording)
     }
 
-    private fun buildPreviews() {
+    /**
+     * 重建预览网格。
+     *
+     * @param keepActiveRecording true = 只为重建 UI（Activity 被回收后重新进入），
+     *        正在跑的录制会话必须原样保留——只解绑旧预览面，新 TextureView 上线后由
+     *        Surface 回调重新绑定；false = 设置变更/主动重开，需要拆会话重建。
+     */
+    private fun buildPreviews(keepActiveRecording: Boolean = false) {
         // 重建预览会销毁全部录制会话：记录重建前是否在录，重建后自动接续，
         // 避免"回前台刷新界面把录像打断"
         val wasRecording = manager.isRecording
-        manager.stopAll()
-        manager.releaseAll()
+        val keepRecording = wasRecording && keepActiveRecording
+        if (keepRecording) {
+            // 录制宿主在进程级（RecordingHub），UI 重建不动会话，只把旧预览面摘掉
+            manager.detachAllPreviewsKeepRecording()
+        } else {
+            manager.stopAll()
+            manager.releaseAll()
+        }
         // 重建会重置全部会话，全屏层一并复位
         fullscreenId = null
         fsOverlay.visibility = View.GONE
@@ -557,7 +572,11 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         grid.doOnLayout { layoutPreviews() }
         grid.post { layoutPreviews() }
         // 重建前在录制：会话已被 releaseAll 清掉，这里重新拉起录制（新分段接续）
-        if (wasRecording) {
+        if (keepRecording) {
+            // 会话全程没断：只对齐状态文字，新预览面由 TextureView 回调自动重绑
+            tvStatus.setText(R.string.recording)
+            android.util.Log.i("MG4Lifecycle", "预览重建（保留会话），录制未中断（${ids.size} 路）")
+        } else if (wasRecording) {
             manager.startAll(ids)
             tvStatus.setText(R.string.recording)
             android.util.Log.i("MG4Lifecycle", "预览重建后恢复录制（${ids.size} 路）")
@@ -1112,17 +1131,24 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         com.mg4.camera.service.AdbBootstrap.removeCallback(bootstrapCallback)
         com.mg4.camera.service.VehicleSignal.removeListener(gearListener)
         com.mg4.camera.service.VehicleSignal.stop()
-        com.mg4.camera.service.KeepAliveOverlay.hide(this)
         // 不在此处隐藏相机悬浮图标：onStop 已把它切到后台显示状态，
         // onDestroy 再 hide 会把刚显示的图标打掉（退到桌面后图标应常驻）
         // 仅解绑 naviservice，不下发 request=1 —— 副屏状态保持不动
         com.mg4.camera.service.ClusterSignalBridge.stop(this)
         val wasRecordingAtDestroy = manager.isRecording
-        manager.releaseAll()
-        // 录制中销毁（系统回收后台 Activity 的常见情形）：当前分段随 releaseAll 正常收尾，
-        // 但保留录制服务与"录制中"标志——新实例 onCreate 据此自动恢复录制，
-        // 否则从悬浮窗图标回到 App 后录像会永久停在那里
-        if (!wasRecordingAtDestroy) RecordingService.start(this, false)
+        // 录音宿主已上移到进程级（RecordingHub）：Activity 只是"显示器"。
+        // 录制中销毁（系统回收后台 Activity 的常见情形）：只解绑预览并把会话重建为
+        // 仅采集+编码，录像继续写盘、前台服务与保活窗口都保留。此前这里直接
+        // releaseAll() + hide()，于是出现"悬浮窗还在、录像却停了"——进程根本没死，
+        // 只是 Activity 被回收，顺带把录制会话和保活窗口一起拆了。
+        manager.listener = null
+        if (wasRecordingAtDestroy) {
+            manager.detachAllPreviewsKeepRecording()
+        } else {
+            com.mg4.camera.service.KeepAliveOverlay.hide(this)
+            manager.releaseAll()
+            RecordingService.start(this, false)
+        }
         super.onDestroy()
     }
 }

@@ -122,6 +122,23 @@ class CameraRecorder(
         previewSurface = null
     }
 
+    /**
+     * Activity 被系统回收时调用：解绑预览并把会话重建为"仅采集+编码"，
+     * 录制继续（当前 MP4 分段的编码器/Muxer 全程不动，只是丢几帧）。
+     *
+     * 不重建的话，会话仍持有已销毁 TextureView 的 Surface，HAL 会持续报帧失败，
+     * 最终触发看门狗停用该路——那才是"后台录像莫名中断"的另一条路径。
+     */
+    fun detachPreviewKeepRecording() {
+        if (closing) return
+        if (previewSurface == null) return
+        previewSurface = null
+        if (camera != null && wantRecording) {
+            android.util.Log.i(TAG, "cam=$cameraId 预览解绑（Activity 销毁），重建为仅编码会话")
+            rebuildSession(true, mode = 0)
+        }
+    }
+
     // ------------------------------------------------------------------ 录制控制
 
     fun startRecording() {

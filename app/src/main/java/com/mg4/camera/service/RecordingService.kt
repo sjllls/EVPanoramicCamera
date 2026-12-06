@@ -97,19 +97,32 @@ class RecordingService : Service() {
                 stopSelf()
             }
             // intent 为 null：进程被系统杀死后服务粘性重启，
-            // 立即回到前台状态（5 秒超时限制），并尝试拉起主界面恢复录制
+            // 立即回到前台状态（5 秒超时限制）
             null -> {
                 startRecordingNotification()
                 acquireWakeLock()
                 updateRunning(true)
-                try {
-                    startActivity(
-                        Intent(this, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            .putExtra(MainActivity.EXTRA_RESUME_RECORDING, true)
-                    )
+                // 录制宿主已上移到进程级 RecordingHub：这里直接后台续录，
+                // 不必等 MainActivity 被拉起（车机上抢前台反而干扰用户当前界面）
+                val resumed = try {
+                    com.mg4.camera.camera.RecordingHub.resumeIfLost(this)
                 } catch (e: Exception) {
-                    android.util.Log.w("MG4KeepAlive", "resume launch failed: ${e.message}")
+                    android.util.Log.w("MG4KeepAlive", "resumeIfLost failed: ${e.message}")
+                    false
+                }
+                if (resumed) {
+                    android.util.Log.i("MG4KeepAlive", "进程重启后已直接后台续录，不抢占前台界面")
+                } else {
+                    // 无存储 / 未选中摄像头 / 相机仍不可用：拉起主界面让用户看到状态
+                    try {
+                        startActivity(
+                            Intent(this, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                .putExtra(MainActivity.EXTRA_RESUME_RECORDING, true)
+                        )
+                    } catch (e: Exception) {
+                        android.util.Log.w("MG4KeepAlive", "resume launch failed: ${e.message}")
+                    }
                 }
             }
             else -> {

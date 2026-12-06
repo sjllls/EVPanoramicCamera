@@ -57,6 +57,14 @@ class RecordingManager(
         recorders[cameraId]?.detachPreview()
     }
 
+    /**
+     * Activity 被系统回收时调用：全部解绑预览并重建为"仅编码"会话，
+     * 录制继续写入，不因承载 UI 的 Activity 消失而中断。
+     */
+    fun detachAllPreviewsKeepRecording() {
+        recorders.values.forEach { try { it.detachPreviewKeepRecording() } catch (_: Exception) {} }
+    }
+
     fun startAll(ids: Collection<String>): Boolean {
         var any = false
         // 多路错开 300ms 依次打开：同时 open 多个摄像头在部分 HAL 上会冲突甚至崩溃
