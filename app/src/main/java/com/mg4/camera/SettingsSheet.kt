@@ -324,6 +324,15 @@ class SettingsSheet : DialogFragment() {
                 append("授权等待：").append(if (adb.authorizationPending) "是（请在车机点“允许”）" else "否").append('\n')
                 if (adb.lastError.isNotEmpty()) append("错误：").append(adb.lastError.take(90)).append('\n')
                 append("悬浮窗权限：").append(if (overlay) "已授予" else "未授予").append('\n')
+                // 前台判定是图标显隐的唯一开关：若"前台=是"却看不到 App 界面，
+                // 说明有常驻 Activity（如副屏占位页）被误算进前台（v4.2 已排除）
+                append("图标：")
+                    .append(if (com.mg4.camera.service.FloatingCameraIcon.isShowing()) "显示中" else "未显示")
+                    .append("  前台=")
+                    .append(if (com.mg4.camera.service.AppForeground.isForeground) "是" else "否")
+                    .append(" [")
+                    .append(com.mg4.camera.service.AppForeground.activeNames())
+                    .append("]\n")
                 append("AppOps：ALERT=").append(opState("SYSTEM_ALERT_WINDOW"))
                     .append("  RUN_BG=").append(opState("RUN_IN_BACKGROUND")).append('\n')
                 append("无障碍：").append(com.mg4.camera.service.AdbBootstrap.accessibilityState(ctx))

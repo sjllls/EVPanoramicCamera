@@ -33,9 +33,15 @@ import android.view.View
  * 目标屏由 `Prefs.clusterDisplay` 指定（-1 = 自动：Display 1 优先，
  * 失败再退到 displayId 更大的空闲屏）。
  *
+ * ## 3. 不参与前台判定
+ *
+ * 实现 [ForegroundNeutralActivity]：本页随录制启停，但**不是用户界面**。
+ * 若被 [AppForeground] 计入"App 在前台"，录制中退到后台时悬浮图标会被判定为
+ * "仍在前台"而不再显示，停止录制后才突然出现（v4.2 修复的倒置现象）。
+ *
  * 调试：`adb logcat -s MG4KeepAlive MG4ClusterSignal`。
  */
-class ClusterKeepAliveActivity : Activity() {
+class ClusterKeepAliveActivity : Activity(), ForegroundNeutralActivity {
 
     companion object {
         private const val TAG = "MG4KeepAlive"

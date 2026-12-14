@@ -112,12 +112,21 @@ object FloatingCameraIcon {
      */
     @Synchronized
     fun show(ctx: Context): Boolean {
-        if (AppForeground.isForeground) return false
+        if (AppForeground.isForeground) {
+            android.util.Log.i(
+                TAG,
+                "skip show: app still foreground (active=${AppForeground.activeNames()})"
+            )
+            return false
+        }
         if (iconView != null) {
             mainHandler.post { applyState() }
             return true
         }
-        if (!granted(ctx)) return false
+        if (!granted(ctx)) {
+            android.util.Log.w(TAG, "skip show: overlay permission not granted")
+            return false
+        }
         // 默认落点变更后作废旧坐标记录（避免沿用贴顶被状态栏遮挡的位置）
         Prefs.migrateFloatIconPosOnce(ctx)
         return try {

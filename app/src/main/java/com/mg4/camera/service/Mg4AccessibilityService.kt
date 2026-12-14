@@ -41,6 +41,12 @@ class Mg4AccessibilityService : AccessibilityService() {
                 if (RecordingService.running && !RecordingHub.isRecording) {
                     RecordingHub.resumeIfLost(this@Mg4AccessibilityService)
                 }
+                // 悬浮图标自愈：部分车机 ROM 在重启 SystemUI / 上电后会清掉已 addView 的
+                // overlay 窗口，而 App 收不到任何回调，表现为"后台一直没有图标"。
+                // 只要当前不在前台、权限在、图标又不在，就补一次（show 幂等）。
+                if (!AppForeground.isForeground && !FloatingCameraIcon.isShowing()) {
+                    FloatingCameraIcon.refresh(this@Mg4AccessibilityService)
+                }
             } catch (e: Exception) {
                 android.util.Log.w("MG4A11y", "watchdog 异常: ${e.message}")
             }
