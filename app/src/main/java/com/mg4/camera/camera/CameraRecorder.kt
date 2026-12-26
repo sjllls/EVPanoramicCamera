@@ -82,6 +82,8 @@ class CameraRecorder(
     private var disabled = false
 
     private var previewSurface: Surface? = null
+    /** 预览面宿主标识（通常是 TextureView 的 SurfaceTexture）：同一宿主重复绑定直接跳过 */
+    private var previewToken: Any? = null
     private var encoder: MediaCodec? = null
     private var encoderSurface: Surface? = null
     private var muxer: MuxerWrapper? = null
@@ -109,10 +111,17 @@ class CameraRecorder(
 
     // ------------------------------------------------------------------ 预览
 
-    /** TextureView 可用后绑定预览面（录制中也允许重绑，如全屏预览切换，编码流保持不变） */
-    fun startPreview(surface: Surface) {
+    /**
+     * TextureView 可用后绑定预览面（录制中也允许重绑，如全屏预览切换，编码流保持不变）。
+     *
+     * @param token 预览面宿主标识（如 SurfaceTexture 实例）。同一 token 已绑定则直接返回，
+     *        避免回前台兜底重绑时无谓重建捕获会话（重建会丢几帧）。传 null 表示总是重绑。
+     */
+    fun startPreview(surface: Surface, token: Any? = null) {
         if (closing) return
+        if (token != null && previewToken === token && previewSurface != null) return
         previewSurface = surface
+        previewToken = token
         if (camera == null) openCamera()
         else rebuildSession(wantRecording)
     }
@@ -120,6 +129,7 @@ class CameraRecorder(
     /** 解绑预览（画面销毁时），录制不受影响 */
     fun detachPreview() {
         previewSurface = null
+        previewToken = null
     }
 
     /**
@@ -133,6 +143,7 @@ class CameraRecorder(
         if (closing) return
         if (previewSurface == null) return
         previewSurface = null
+        previewToken = null
         if (camera != null && wantRecording) {
             android.util.Log.i(TAG, "cam=$cameraId 预览解绑（Activity 销毁），重建为仅编码会话")
             rebuildSession(true, mode = 0)

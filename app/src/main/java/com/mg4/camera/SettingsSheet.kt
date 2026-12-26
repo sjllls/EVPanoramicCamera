@@ -340,7 +340,13 @@ class SettingsSheet : DialogFragment() {
                         "已连接" else "未连接").append("）\n")
                 append("档位：").append(com.mg4.camera.service.VehicleSignal.lastRaw.take(90)).append('\n')
                 append("副屏：Display ").append(com.mg4.camera.service.ClusterKeepAliveActivity.lastDisplayId)
-                    .append("  ").append(com.mg4.camera.service.ClusterSignalBridge.lastStatus.take(60))
+                    .append("  通道=").append(com.mg4.camera.service.ClusterSignalBridge.lastChannel)
+                    .append('\n')
+                append("副屏信号：").append(com.mg4.camera.service.ClusterSignalBridge.lastStatus.take(80))
+                    .append('\n')
+                // 直连系统 MultiDisplay 通道状态：不依赖 naviservice 的关键路径
+                append("直连 MultiDisplay：")
+                    .append(com.mg4.camera.service.ClusterSignalBridge.directDetail.take(80))
             }
         }
         fun stopDiagTick() {

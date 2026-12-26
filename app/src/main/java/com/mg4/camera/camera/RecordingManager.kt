@@ -42,9 +42,13 @@ class RecordingManager(
             })
         }
 
-    fun bindPreview(cameraId: String, surface: Surface) {
-        try { recorder(cameraId).startPreview(surface) } catch (_: Exception) {}
+    fun bindPreview(cameraId: String, surface: Surface, token: Any? = null) {
+        try { recorder(cameraId).startPreview(surface, token) } catch (_: Exception) {}
     }
+
+    /** 该路当前状态（不创建实例）；用于 Activity 重建后恢复录制红点等 UI 状态 */
+    fun stateOf(cameraId: String): CameraRecorder.State =
+        recorders[cameraId]?.state ?: CameraRecorder.State.IDLE
 
     /** 该路预览/编码缓冲尺寸（随分辨率设置变化） */
     fun previewSizeOf(cameraId: String): android.util.Size = try {

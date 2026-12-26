@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- 后台录制保活：1 像素透明悬浮窗（提升进程优先级到"可见"级） -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 副屏显示控制（直连系统 MultiDisplay，不依赖 naviservice）：与原厂 naviservice 同款权限 -->
+    <uses-permission android:name="zone.permission.multidisplay.MULTI_DISPLAY_NORMAL" />
     <!-- 录制期间持有 WakeLock，防止车机休眠断流 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 引导用户加入电池优化白名单 -->
@@ -29,6 +31,23 @@
         android:theme="@style/Theme.MG4Cam"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true">
+
+        <!-- 副屏显示控制（v4.3）：系统共享库提供 com.zone.api.multidisplay.MultiDisplay，
+             声明后其类会加入本应用 ClassLoader，可反射调用 sendMessage(2016, {"request":0})
+             直接点亮副屏，不再依赖 com.zone.service.naviservice / com.zone.hmi.navi。
+             required=false：个别固件缺库时仍可安装，运行时自动回退 naviservice 通道 -->
+        <uses-library
+            android:name="multidisplaymanager"
+            android:required="false" />
+        <uses-library
+            android:name="com.zone.api.soa"
+            android:required="false" />
+        <uses-library
+            android:name="com.zone.services.coreservicemanager"
+            android:required="false" />
+        <uses-library
+            android:name="zone.system"
+            android:required="false" />
 
         <activity
             android:name=".MainActivity"

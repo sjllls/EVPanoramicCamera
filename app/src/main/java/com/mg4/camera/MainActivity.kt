@@ -290,8 +290,38 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
                 reacquireCameras()
             }
         }
+        // 后台期间录制被重启过（例如未录制退后台 3s 后摄像头被释放，随后档位触发在后台
+        // 重新开录）：当前 CameraRecorder 是新建的，没有预览面，而本 Activity 的
+        // TextureView 从未销毁、不会再回调 onSurfaceTextureAvailable——不补绑的话
+        // 画面就停在被释放前的最后一帧。回前台统一按当前可见预览面幂等重绑一次
+        // （同一 SurfaceTexture 已经绑着的路直接跳过，不会重建会话）。
+        rebindVisiblePreviews()
         // 状态文字与实际录制状态对齐（此前出现过"录像已断但顶部仍显示录制中"）
         syncRecordingUi()
+    }
+
+    /**
+     * 回前台兜底：把当前可见的预览 TextureView（网格或全屏层）重新绑定到录制器。
+     * 已经绑定同一 SurfaceTexture 的路由 CameraRecorder.startPreview 幂等跳过。
+     */
+    private fun rebindVisiblePreviews() {
+        val fsId = fullscreenId
+        previewViews.forEach { (id, tv) ->
+            if (id == fsId) return@forEach
+            if (!tv.isAvailable) return@forEach
+            val st = tv.surfaceTexture ?: return@forEach
+            val ps = manager.previewSizeOf(id)
+            st.setDefaultBufferSize(ps.width, ps.height)
+            applyTransformIfNeeded(tv, id)
+            manager.bindPreview(id, Surface(st), st)
+        }
+        if (fsId != null && ::fsPreview.isInitialized && fsPreview.isAvailable) {
+            val st = fsPreview.surfaceTexture ?: return
+            val ps = manager.previewSizeOf(fsId)
+            st.setDefaultBufferSize(ps.width, ps.height)
+            applyTransformIfNeeded(fsPreview, fsId)
+            manager.bindPreview(fsId, Surface(st), st)
+        }
     }
 
     /** 把顶部状态文字 / 按钮 / 悬浮窗红点同步为 manager 的真实状态 */
@@ -301,7 +331,26 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
         } else {
             tvStatus.text = ""
         }
+        syncRecIndicators()
         updateButtons()
+    }
+
+    /**
+     * 按录制器当前状态刷新每格录制红点（及全屏层红点）。
+     * Activity 被系统回收后重建（长时间后台录制后从悬浮窗回来常见）：新视图默认
+     * recDot=gone，而录制状态早已进入 RECORDING、不会再触发 onStateChanged，
+     * 不主动对齐就会"录像在录但预览框没有红点"。
+     */
+    private fun syncRecIndicators() {
+        previewViews.keys.forEach { id ->
+            val vis = if (manager.stateOf(id) == CameraRecorder.State.RECORDING)
+                View.VISIBLE else View.GONE
+            recDots[id]?.visibility = vis
+        }
+        val fsId = fullscreenId
+        if (fsId != null && ::fsRecDot.isInitialized) {
+            fsRecDot.visibility = recDots[fsId]?.visibility ?: View.GONE
+        }
     }
 
     override fun onPause() {
@@ -362,7 +411,7 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
                 val ps = manager.previewSizeOf(id)
                 st.setDefaultBufferSize(ps.width, ps.height)
                 applyTransformIfNeeded(fsPreview, id)
-                manager.bindPreview(id, Surface(st))
+                manager.bindPreview(id, Surface(st), st)
             }
 
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
@@ -406,7 +455,7 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
             val ps = manager.previewSizeOf(id)
             st.setDefaultBufferSize(ps.width, ps.height)
             applyPreviewTransform(fsPreview, id)
-            manager.bindPreview(id, Surface(st))
+            manager.bindPreview(id, Surface(st), st)
         }
     }
 
@@ -426,7 +475,7 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
             val ps = manager.previewSizeOf(id)
             st.setDefaultBufferSize(ps.width, ps.height)
             applyPreviewTransform(tv, id)
-            manager.bindPreview(id, Surface(st))
+            manager.bindPreview(id, Surface(st), st)
         }
     }
 
@@ -541,7 +590,7 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
                     val ps = manager.previewSizeOf(id)
                     st.setDefaultBufferSize(ps.width, ps.height)
                     applyTransformIfNeeded(tv, id)
-                    manager.bindPreview(id, Surface(st))
+                    manager.bindPreview(id, Surface(st), st)
                 }
 
                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
@@ -581,6 +630,7 @@ class MainActivity : AppCompatActivity(), RecordingManager.Listener, SettingsCal
             tvStatus.setText(R.string.recording)
             android.util.Log.i("MG4Lifecycle", "预览重建后恢复录制（${ids.size} 路）")
         }
+        syncRecIndicators()
         updateButtons()
     }
 
